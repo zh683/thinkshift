@@ -200,8 +200,11 @@ def test_mcp_stdio_server_tools_and_protocol() -> None:
     assert payload["verdict"]["decision"] == "reject"
     assert payload["verdict"]["issues"][0]["target"] == "shots[0]"
 
-    # Verify stdio framing loop end-to-end
+    # Verify stdio framing loop end-to-end. run_yaml_pipeline takes inline
+    # YAML text; local file paths are rejected by default (see
+    # test_p1_mcp_review_gate.py), so send the file's contents, not its path.
     standalone_yaml = REPO_ROOT / "examples" / "short_film_storyboard" / "standalone.yaml"
+    standalone_yaml_text = standalone_yaml.read_text(encoding="utf-8")
     stdin = io.StringIO(
         json.dumps({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "list_effort_tiers", "arguments": {}}})
         + "\n"
@@ -213,7 +216,7 @@ def test_mcp_stdio_server_tools_and_protocol() -> None:
                 "params": {
                     "name": "run_yaml_pipeline",
                     "arguments": {
-                        "yaml_source": str(standalone_yaml),
+                        "yaml_source": standalone_yaml_text,
                         "task": DEFAULT_STORYBOARD_TASK,
                     },
                 },

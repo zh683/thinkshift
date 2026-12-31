@@ -13,6 +13,19 @@ from thinkshift.contracts import ChecklistRule, ReviewSpec, StageSpec
 from thinkshift.effort import Effort
 from thinkshift.engine import Pipeline
 
+# Hard caps so a hostile or accidental YAML document (e.g. supplied through
+# the MCP run_yaml_pipeline tool) cannot exhaust memory or provider budget:
+# raw size, anchor/alias expansion, stage count, and per-field lengths.
+MAX_YAML_BYTES = 256 * 1024
+MAX_YAML_EXPANDED_NODES = 20_000
+MAX_YAML_EXPANDED_CHARS = 1_000_000
+MAX_YAML_DEPTH = 32
+MAX_PIPELINE_STAGES = 64
+MAX_STAGE_PROMPT_CHARS = 20_000
+MAX_MODEL_CHARS = 200
+MAX_CHECKLIST_RULES = 64
+MAX_GLOBAL_INVARIANTS = 64
+
 _SCALAR_TYPES: dict[str, Any] = {
     "str": str,
     "string": str,
@@ -96,6 +109,52 @@ def build_inline_model(model_name: str, spec: Mapping[str, Any]) -> type[BaseMod
     return create_model(model_name, **fields)
 
 
+def _check_expanded_budget(data: Any) -> None:
+    """Reject YAML whose anchor/alias expansion blows past node/char/depth caps.
+
+    ``yaml.safe_load`` resolves aliases to shared objects, so a small document
+    can expand to an arbitrarily large structure when walked naively (billion
+    laughs). This walk counts nodes with multiplicity but aborts as soon as a
+    cap is exceeded, so the check itself stays bounded.
+    """
+    nodes = 0
+    chars = 0
+    stack: list[tuple[Any, int]] = [(data, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > MAX_YAML_DEPTH:
+            raise ValueError(f"Pipeline YAML nesting exceeds {MAX_YAML_DEPTH} levels.")
+        nodes += 1
+        if nodes > MAX_YAML_EXPANDED_NODES:
+            raise ValueError(
+                f"Pipeline YAML expands beyond {MAX_YAML_EXPANDED_NODES} nodes "
+                "(anchor/alias expansion limit)."
+            )
+        if isinstance(node, str):
+            chars += len(node)
+            if chars > MAX_YAML_EXPANDED_CHARS:
+                raise ValueError(
+                    f"Pipeline YAML expands beyond {MAX_YAML_EXPANDED_CHARS} characters "
+                    "(anchor/alias expansion limit)."
+                )
+        elif isinstance(node, Mapping):
+            for key, value in node.items():
+                stack.append((key, depth + 1))
+                stack.append((value, depth + 1))
+        elif isinstance(node, (list, tuple)):
+            stack.extend((item, depth + 1) for item in node)
+
+
+def _validated_model(raw: Any, *, where: str) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip() or len(raw) > MAX_MODEL_CHARS:
+        raise ValueError(
+            f"{where} 'model' must be a non-empty string of at most {MAX_MODEL_CHARS} characters."
+        )
+    return raw
+
+
 def load_pipeline_yaml(
     source: str | Path,
     *,
@@ -106,16 +165,30 @@ def load_pipeline_yaml(
     Each stage's `output_schema` may be either:
     - a string name resolved against `schemas` (or top-level `schemas:` block in YAML), or
     - an inline YAML field mapping (zero Python boilerplate required).
+
+    A ``Path`` (or a single-line string naming an existing file) is read from
+    disk — that is for local library/CLI use where the caller already controls
+    the filesystem. Untrusted callers such as the MCP server must pass inline
+    YAML text and never forward a caller-supplied path here. Size, expansion,
+    stage-count, and field-length caps apply to every source.
     """
     if isinstance(source, Path):
+        if source.stat().st_size > MAX_YAML_BYTES:
+            raise ValueError(f"Pipeline YAML file exceeds {MAX_YAML_BYTES} bytes.")
         raw_text = source.read_text(encoding="utf-8")
     elif "\n" not in source and Path(source).exists():
-        raw_text = Path(source).read_text(encoding="utf-8")
+        path = Path(source)
+        if path.stat().st_size > MAX_YAML_BYTES:
+            raise ValueError(f"Pipeline YAML file exceeds {MAX_YAML_BYTES} bytes.")
+        raw_text = path.read_text(encoding="utf-8")
     else:
         raw_text = source
+    if len(raw_text.encode("utf-8")) > MAX_YAML_BYTES:
+        raise ValueError(f"Pipeline YAML exceeds {MAX_YAML_BYTES} bytes.")
     data = yaml.safe_load(raw_text)
     if not isinstance(data, dict):
         raise ValueError("Pipeline YAML root must be a mapping.")
+    _check_expanded_budget(data)
 
     name = str(data.get("name") or "untitled-pipeline")
     registry: dict[str, type[BaseModel]] = dict(schemas or {})
@@ -128,13 +201,31 @@ def load_pipeline_yaml(
                 raise ValueError(f"Top-level schema '{s_name}' must be a field mapping.")
             registry[str(s_name)] = build_inline_model(str(s_name), s_spec)
 
-    raw_stages: list[dict[str, Any]] = data.get("stages") or []
-    if not raw_stages:
+    raw_stages: Any = data.get("stages") or []
+    if not isinstance(raw_stages, list) or not raw_stages:
         raise ValueError("Pipeline YAML must define at least one entry under 'stages'.")
+    if len(raw_stages) > MAX_PIPELINE_STAGES:
+        raise ValueError(
+            f"Pipeline YAML defines {len(raw_stages)} stages; limit is {MAX_PIPELINE_STAGES}."
+        )
 
     stages: list[StageSpec] = []
     for item in raw_stages:
-        stage_id = str(item["id"])
+        if not isinstance(item, Mapping):
+            raise ValueError("Each pipeline stage must be a mapping.")
+        stage_id = str(item.get("id") or "")
+        if not stage_id or len(stage_id) > 128:
+            raise ValueError("Each pipeline stage needs an 'id' of at most 128 characters.")
+        prompt = item.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError(f"Stage '{stage_id}' needs a non-empty string 'prompt'.")
+        if len(prompt) > MAX_STAGE_PROMPT_CHARS:
+            raise ValueError(
+                f"Stage '{stage_id}' prompt exceeds {MAX_STAGE_PROMPT_CHARS} characters."
+            )
+        depends_raw = item.get("depends_on") or []
+        if not isinstance(depends_raw, list) or len(depends_raw) > MAX_PIPELINE_STAGES:
+            raise ValueError(f"Stage '{stage_id}' has an invalid 'depends_on' list.")
         raw_schema = item.get("output_schema")
         if isinstance(raw_schema, Mapping):
             output_cls = build_inline_model(f"{_to_camel(stage_id)}Output", raw_schema)
@@ -147,6 +238,10 @@ def load_pipeline_yaml(
             )
 
         escalate_raw = item.get("escalate_to")
+        if escalate_raw is not None and (
+            not isinstance(escalate_raw, list) or len(escalate_raw) > len(Effort)
+        ):
+            raise ValueError(f"Stage '{stage_id}' has an invalid 'escalate_to' list.")
         escalate_tiers = (
             [Effort(str(t).lower()) for t in escalate_raw]
             if escalate_raw is not None
@@ -156,12 +251,12 @@ def load_pipeline_yaml(
             StageSpec(
                 id=stage_id,
                 role=str(item.get("role") or stage_id),
-                prompt=str(item["prompt"]),
+                prompt=prompt,
                 output_schema=output_cls,
                 effort=Effort(str(item.get("effort", "medium")).lower()),
                 mode=str(item.get("mode", "balanced")).lower(),  # type: ignore[arg-type]
-                model=item.get("model"),
-                depends_on=[str(d) for d in (item.get("depends_on") or [])],
+                model=_validated_model(item.get("model"), where=f"Stage '{stage_id}'"),
+                depends_on=[str(d) for d in depends_raw],
                 item_field=item.get("item_field"),
                 escalate_to=escalate_tiers,
                 context_window=int(item.get("context_window", 1)),
@@ -171,21 +266,36 @@ def load_pipeline_yaml(
     review_spec: ReviewSpec | None = None
     raw_review = data.get("review")
     if isinstance(raw_review, dict):
-        checklist = [
-            ChecklistRule(
-                id=str(rule["id"]),
-                description=str(rule["description"]),
-                required=bool(rule.get("required", True)),
+        raw_checklist = raw_review.get("checklist") or []
+        if not isinstance(raw_checklist, list) or len(raw_checklist) > MAX_CHECKLIST_RULES:
+            raise ValueError(
+                f"Review checklist must be a list of at most {MAX_CHECKLIST_RULES} rules."
             )
-            for rule in (raw_review.get("checklist") or [])
-        ]
+        checklist = []
+        for rule in raw_checklist:
+            if not isinstance(rule, Mapping):
+                raise ValueError("Each review checklist rule must be a mapping.")
+            description = str(rule.get("description") or "")
+            if len(description) > MAX_STAGE_PROMPT_CHARS:
+                raise ValueError("Review checklist description is too long.")
+            checklist.append(
+                ChecklistRule(
+                    id=str(rule.get("id") or ""),
+                    description=description,
+                    required=bool(rule.get("required", True)),
+                )
+            )
         extra_ctx = raw_review.get("extra_context_stages")
+        if extra_ctx is not None and (
+            not isinstance(extra_ctx, list) or len(extra_ctx) > MAX_PIPELINE_STAGES
+        ):
+            raise ValueError("Review 'extra_context_stages' must be a bounded list.")
         review_spec = ReviewSpec(
             id=str(raw_review.get("id") or "lead_review"),
             role=str(raw_review.get("role") or "Lead Reviewer"),
             target_stage=raw_review.get("target_stage"),
             effort=Effort(str(raw_review.get("effort", "high")).lower()),
-            model=raw_review.get("model"),
+            model=_validated_model(raw_review.get("model"), where="Review"),
             isolate_context=bool(raw_review.get("isolate_context", True)),
             checklist=checklist,
             max_reworks=int(raw_review.get("max_reworks", 2)),
@@ -194,6 +304,10 @@ def load_pipeline_yaml(
         )
 
     raw_invariants = data.get("global_invariants") or []
+    if not isinstance(raw_invariants, list) or len(raw_invariants) > MAX_GLOBAL_INVARIANTS:
+        raise ValueError(
+            f"'global_invariants' must be a list of at most {MAX_GLOBAL_INVARIANTS} strings."
+        )
     global_invariants = [str(inv) for inv in raw_invariants]
 
     return Pipeline(

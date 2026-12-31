@@ -322,6 +322,22 @@ class MockProvider(ModelProvider):
         if request.kind == "review":
             artifact: dict[str, Any] = request.metadata.get("artifact") or {}
             review_shots: list[dict[str, Any]] = artifact.get("shots") or []
+            # Refuse to fabricate a verdict for artifacts that do not match the
+            # built-in storyboard fixture shape. A mock "approve" on arbitrary
+            # input would silently pass a review gate that never reviewed.
+            if not review_shots or not all(
+                isinstance(shot, dict)
+                and isinstance(shot.get("visual"), str)
+                and isinstance(shot.get("wardrobe_props"), str)
+                and isinstance(shot.get("camera_move"), str)
+                for shot in review_shots
+            ):
+                raise ValueError(
+                    "MockProvider has no built-in review fixture for this artifact "
+                    "(expected a storyboard artifact with a non-empty 'shots' list); "
+                    "refusing to fabricate a verdict. Use a real provider, or pass "
+                    "MockProvider(handler=...) with an explicit test handler."
+                )
             issues: list[ReviewIssue] = []
 
             for idx, shot in enumerate(review_shots):
@@ -364,7 +380,10 @@ class MockProvider(ModelProvider):
                 return ReviewVerdict(
                     decision="reject",
                     score=round(score, 1),
-                    summary=f"Rejected with {len(issues)} continuity/narrative blocker(s); targeted rework required.",
+                    summary=(
+                        f"[MOCK] Rejected with {len(issues)} continuity/narrative "
+                        "blocker(s); targeted rework required."
+                    ),
                     issues=issues,
                 ).model_dump()
 
@@ -372,7 +391,11 @@ class MockProvider(ModelProvider):
             return ReviewVerdict(
                 decision="approve",
                 score=score,
-                summary="All 6 shots maintain strict night-storm continuity, coherent camera grammar, and clear emotional payoff.",
+                summary=(
+                    f"[MOCK] All {len(review_shots)} shots maintain strict night-storm "
+                    "continuity, coherent camera grammar, and clear emotional payoff. "
+                    "Scripted mock verdict — not a real model review."
+                ),
                 issues=[],
             ).model_dump()
 
@@ -484,6 +507,20 @@ class MockProvider(ModelProvider):
         if request.kind == "review":
             artifact_api: dict[str, Any] = request.metadata.get("artifact") or {}
             review_endpoints: list[dict[str, Any]] = artifact_api.get("endpoints") or []
+            if not review_endpoints or not all(
+                isinstance(ep, dict)
+                and isinstance(ep.get("method"), str)
+                and isinstance(ep.get("path"), str)
+                and "idempotency_required" in ep
+                and "pagination" in ep
+                for ep in review_endpoints
+            ):
+                raise ValueError(
+                    "MockProvider has no built-in review fixture for this artifact "
+                    "(expected an API-spec artifact with a non-empty 'endpoints' list); "
+                    "refusing to fabricate a verdict. Use a real provider, or pass "
+                    "MockProvider(handler=...) with an explicit test handler."
+                )
             api_issues: list[ReviewIssue] = []
             for idx, ep in enumerate(review_endpoints):
                 if ep.get("method") == "POST" and not ep.get("idempotency_required"):
@@ -510,13 +547,17 @@ class MockProvider(ModelProvider):
                 return ReviewVerdict(
                     decision="reject",
                     score=round(max(4.5, 9.2 - len(api_issues) * 1.5), 1),
-                    summary=f"Rejected with {len(api_issues)} API safety blocker(s).",
+                    summary=f"[MOCK] Rejected with {len(api_issues)} API safety blocker(s).",
                     issues=api_issues,
                 ).model_dump()
             return ReviewVerdict(
                 decision="approve",
                 score=9.3 if request.round_index > 0 else 8.9,
-                summary="All money-moving endpoints enforce idempotency and list endpoints use bounded cursor pagination.",
+                summary=(
+                    "[MOCK] All money-moving endpoints enforce idempotency and list "
+                    "endpoints use bounded cursor pagination. Scripted mock verdict — "
+                    "not a real model review."
+                ),
                 issues=[],
             ).model_dump()
 

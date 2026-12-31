@@ -207,8 +207,10 @@ GEMINI_API_KEY=... thinkshift demo storyboard --provider antigravity --async
 
 ThinkShift ships with a zero-dependency stdio MCP server (`thinkshift mcp`) exposing three tools:
 - `isolated_lead_review` — black-box lead-model review with zero author chat history
-- `run_yaml_pipeline` — execute any standalone YAML pipeline end-to-end
+- `run_yaml_pipeline` — execute a standalone YAML pipeline end-to-end from inline YAML text
 - `list_effort_tiers` — inspect cross-provider effort mappings
+
+The MCP server defaults to a real provider (`--provider gemini`) so the review gate never silently approves with scripted mock verdicts; `--provider mock` is for local demos only and its verdicts are flagged `"mock": true` with a warning. `run_yaml_pipeline` accepts inline YAML only — local file paths are rejected unless the server operator sets `THINKSHIFT_MCP_YAML_ROOT` to an allowlist directory containing the pipeline file.
 
 Add to your MCP config (e.g. Claude Code / Cursor):
 

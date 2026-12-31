@@ -386,9 +386,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     mcp_p = subparsers.add_parser(
         "mcp",
-        help="Start a stdio MCP server exposing isolated_lead_review and run_yaml_pipeline tools.",
+        help=(
+            "Start a stdio MCP server exposing isolated_lead_review and run_yaml_pipeline "
+            "tools. Defaults to a real provider (gemini): a review gate must never "
+            "silently approve with scripted mock verdicts. Pass --provider mock only "
+            "for local demos; mock verdicts are loudly flagged as such."
+        ),
     )
-    _add_provider_flags(mcp_p, default_provider="mock")
+    _add_provider_flags(mcp_p, default_provider="gemini")
 
     setup_p = subparsers.add_parser(
         "setup",

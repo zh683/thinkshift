@@ -207,8 +207,10 @@ GEMINI_API_KEY=... thinkshift demo storyboard --provider antigravity --async
 
 ThinkShift 内置零依赖 stdio MCP 服务器（`thinkshift mcp`），暴露三个工具：
 - `isolated_lead_review` — 零作者聊天历史的黑盒主模型评审
-- `run_yaml_pipeline` — 端到端执行任意独立 YAML 流水线
+- `run_yaml_pipeline` — 以内联 YAML 文本端到端执行独立 YAML 流水线
 - `list_effort_tiers` — 查看跨 provider 强度映射
+
+MCP 服务器默认使用真实 provider（`--provider gemini`），评审门不会用脚本化的 mock 裁决悄悄放行；`--provider mock` 仅供本地演示，其裁决会标 `"mock": true` 并附警告。`run_yaml_pipeline` 只接受内联 YAML——本地文件路径会被拒绝，除非服务器运营者设置 `THINKSHIFT_MCP_YAML_ROOT` 为包含流水线文件的白名单目录。
 
 加入你的 MCP 配置（例如 Claude Code / Cursor）：
 

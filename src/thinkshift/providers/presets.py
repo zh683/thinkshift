@@ -44,8 +44,14 @@ def make_deepseek_provider(
     mapping = dict(DEEPSEEK_MODELS)
     if model_by_effort:
         mapping.update(model_by_effort)
+    resolved_key = api_key or os.environ.get("DEEPSEEK_API_KEY")
+    if not resolved_key:
+        raise ValueError(
+            "DeepSeek provider requires DEEPSEEK_API_KEY (or api_key=...); refusing "
+            "to fall back to OPENAI_API_KEY, which must never be sent to DeepSeek."
+        )
     provider = OpenAIProvider(
-        api_key=api_key or os.environ.get("DEEPSEEK_API_KEY"),
+        api_key=resolved_key,
         base_url=base_url or os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"),
         model=model,
         model_by_effort=mapping,
@@ -85,8 +91,15 @@ def make_openrouter_provider(
     mapping = dict(OPENROUTER_MODELS)
     if model_by_effort:
         mapping.update(model_by_effort)
+    resolved_key = api_key or os.environ.get("OPENROUTER_API_KEY")
+    if not resolved_key:
+        raise ValueError(
+            "OpenRouter provider requires OPENROUTER_API_KEY (or api_key=...); "
+            "refusing to fall back to OPENAI_API_KEY, which must never be sent "
+            "to OpenRouter."
+        )
     provider = OpenAIProvider(
-        api_key=api_key or os.environ.get("OPENROUTER_API_KEY"),
+        api_key=resolved_key,
         base_url=base_url or os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
         model=model,
         model_by_effort=mapping,

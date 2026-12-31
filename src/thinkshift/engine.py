@@ -187,6 +187,139 @@ class Pipeline:
             return None
         return self._stages_by_id[self._review_target_id]
 
+    def _upstream_stage_ids(self, stage_id: str) -> list[str]:
+        """Transitive depends_on closure of a stage, in pipeline (topological) order."""
+        seen: set[str] = set()
+        stack = list(self._stages_by_id[stage_id].depends_on)
+        while stack:
+            dep = stack.pop()
+            if dep in seen:
+                continue
+            seen.add(dep)
+            stack.extend(self._stages_by_id[dep].depends_on)
+        return [s.id for s in self.stages if s.id in seen]
+
+    def _downstream_stages(self, stage_id: str) -> list[StageSpec]:
+        """Stages that (transitively) depend on ``stage_id``, in topological order."""
+        dependents: dict[str, list[str]] = {s.id: [] for s in self.stages}
+        for stage in self.stages:
+            for dep in stage.depends_on:
+                dependents[dep].append(stage.id)
+        seen: set[str] = set()
+        stack = list(dependents[stage_id])
+        while stack:
+            sid = stack.pop()
+            if sid in seen:
+                continue
+            seen.add(sid)
+            stack.extend(dependents[sid])
+        return [s for s in self.stages if s.id in seen]
+
+    def _downstream_rerun_request(
+        self,
+        stage: StageSpec,
+        task_input: str,
+        artifacts: dict[str, BaseModel],
+        *,
+        effort: Effort,
+        round_index: int,
+        target_stage_id: str,
+    ) -> ProviderRequest:
+        system_prompt, user_prompt = self._build_stage_prompts(stage, task_input, artifacts)
+        return ProviderRequest(
+            stage_id=stage.id,
+            kind="stage",
+            role=stage.role,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            effort=effort,
+            model=stage.model,
+            round_index=round_index,
+            metadata={
+                "pipeline": self.name,
+                "downstream_rerun": True,
+                "rerun_after_rework_of": target_stage_id,
+                "global_invariants": list(self.global_invariants),
+            },
+        )
+
+    def _rerun_downstream(
+        self,
+        *,
+        provider: ModelProvider,
+        target_stage: StageSpec,
+        task_input: str,
+        artifacts: dict[str, BaseModel],
+        effort_override: Effort | None,
+        round_index: int,
+        step_counter: int,
+    ) -> tuple[list[StepRecord], UsageStats, int]:
+        """Re-run every stage downstream of a reworked review target.
+
+        Without this, a non-terminal review target could be reworked to a new
+        version while downstream artifacts still derive from the old one, yet
+        the run would report ``approved``.
+        """
+        records: list[StepRecord] = []
+        usage = UsageStats()
+        for stage in self._downstream_stages(target_stage.id):
+            active_effort = effort_override or stage.effort
+            req = self._downstream_rerun_request(
+                stage,
+                task_input,
+                artifacts,
+                effort=active_effort,
+                round_index=round_index,
+                target_stage_id=target_stage.id,
+            )
+            resp = provider.generate_structured(req, stage.output_schema)
+            artifacts[stage.id] = resp.data
+            record = self._make_stage_record(
+                step_index=step_counter, stage=stage, effort=active_effort, resp=resp
+            )
+            record.round_index = round_index
+            record.detail = f"re-run after upstream rework of '{target_stage.id}'"
+            records.append(record)
+            usage = usage + resp.usage
+            step_counter += 1
+        return records, usage, step_counter
+
+    async def _arerun_downstream(
+        self,
+        *,
+        provider: ModelProvider,
+        target_stage: StageSpec,
+        task_input: str,
+        artifacts: dict[str, BaseModel],
+        effort_override: Effort | None,
+        round_index: int,
+        step_counter: int,
+    ) -> tuple[list[StepRecord], UsageStats, int]:
+        """Async twin of _rerun_downstream (sequential in topological order)."""
+        records: list[StepRecord] = []
+        usage = UsageStats()
+        for stage in self._downstream_stages(target_stage.id):
+            active_effort = effort_override or stage.effort
+            req = self._downstream_rerun_request(
+                stage,
+                task_input,
+                artifacts,
+                effort=active_effort,
+                round_index=round_index,
+                target_stage_id=target_stage.id,
+            )
+            resp = await provider.agenerate_structured(req, stage.output_schema)
+            artifacts[stage.id] = resp.data
+            record = self._make_stage_record(
+                step_index=step_counter, stage=stage, effort=active_effort, resp=resp
+            )
+            record.round_index = round_index
+            record.detail = f"re-run after upstream rework of '{target_stage.id}'"
+            records.append(record)
+            usage = usage + resp.usage
+            step_counter += 1
+        return records, usage, step_counter
+
     def _invariants_block(self) -> str | None:
         if not self.global_invariants:
             return None
@@ -270,7 +403,9 @@ class Pipeline:
         if review.extra_context_stages is not None:
             ctx_ids = [sid for sid in review.extra_context_stages if sid != target_stage.id]
         else:
-            ctx_ids = [s.id for s in self.stages if s.id != target_stage.id]
+            # Default per ReviewSpec docs: all upstream (transitive) dependencies
+            # of the target — never downstream artifacts derived from it.
+            ctx_ids = self._upstream_stage_ids(target_stage.id)
 
         checklist_lines = "\n".join(
             f"- [{r.id}] ({'required' if r.required else 'advisory'}): {r.description}"
@@ -730,6 +865,17 @@ class Pipeline:
                     human_override = self.on_hitl(artifacts[target_stage.id], verdict)
                     if human_override is not None:
                         artifacts[target_stage.id] = human_override
+                        rerun_records, rerun_usage, step_counter = self._rerun_downstream(
+                            provider=provider,
+                            target_stage=target_stage,
+                            task_input=task_input,
+                            artifacts=artifacts,
+                            effort_override=effort_override,
+                            round_index=rework_rounds,
+                            step_counter=step_counter,
+                        )
+                        steps.extend(rerun_records)
+                        total_usage = total_usage + rerun_usage
                 final_status = "escalated_to_human"
                 break
 
@@ -797,6 +943,21 @@ class Pipeline:
                 steps.append(rw_record)
                 total_usage = total_usage + rw_resp.usage
                 step_counter += 1
+
+            # Downstream artifacts derived from the pre-rework target are now
+            # stale; regenerate them before any approval can be reported.
+            rerun_records, rerun_usage, step_counter = self._rerun_downstream(
+                provider=provider,
+                target_stage=target_stage,
+                task_input=task_input,
+                artifacts=artifacts,
+                effort_override=effort_override,
+                round_index=rework_rounds,
+                step_counter=step_counter,
+            )
+            steps.extend(rerun_records)
+            total_usage = total_usage + rerun_usage
+
 
             current_stage_effort = next_effort
 
@@ -988,6 +1149,17 @@ class Pipeline:
                     human_override = self.on_hitl(artifacts[target_stage.id], verdict)
                     if human_override is not None:
                         artifacts[target_stage.id] = human_override
+                        rerun_records, rerun_usage, step_counter = await self._arerun_downstream(
+                            provider=provider,
+                            target_stage=target_stage,
+                            task_input=task_input,
+                            artifacts=artifacts,
+                            effort_override=effort_override,
+                            round_index=rework_rounds,
+                            step_counter=step_counter,
+                        )
+                        steps.extend(rerun_records)
+                        total_usage = total_usage + rerun_usage
                 final_status = "escalated_to_human"
                 break
 
@@ -1056,6 +1228,20 @@ class Pipeline:
                 steps.append(rw_record)
                 total_usage = total_usage + rw_resp.usage
                 step_counter += 1
+
+            # Downstream artifacts derived from the pre-rework target are now
+            # stale; regenerate them before any approval can be reported.
+            rerun_records, rerun_usage, step_counter = await self._arerun_downstream(
+                provider=provider,
+                target_stage=target_stage,
+                task_input=task_input,
+                artifacts=artifacts,
+                effort_override=effort_override,
+                round_index=rework_rounds,
+                step_counter=step_counter,
+            )
+            steps.extend(rerun_records)
+            total_usage = total_usage + rerun_usage
 
             current_stage_effort = next_effort
 

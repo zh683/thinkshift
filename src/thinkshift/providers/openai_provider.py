@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import Mapping
 from typing import Any, TypeVar
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
@@ -25,6 +27,31 @@ DEFAULT_OPENAI_MODELS: dict[Effort, str] = {
 }
 
 
+_OFFICIAL_OPENAI_HOST = "api.openai.com"
+
+
+def _is_official_openai_base_url(base_url: str) -> bool:
+    return (urlparse(base_url).hostname or "").lower() == _OFFICIAL_OPENAI_HOST
+
+
+def _require_explicit_key_for_third_party(base_url: str | None, api_key: str | None) -> None:
+    """Refuse to let the OpenAI SDK fall back to OPENAI_API_KEY for other vendors.
+
+    Without an explicit ``api_key`` the SDK reads ``OPENAI_API_KEY`` from the
+    environment and sends it as a Bearer token to whatever ``base_url`` is
+    configured — leaking the OpenAI key to DeepSeek/OpenRouter/etc. A
+    non-official endpoint therefore requires an explicit key (a dummy value
+    such as ``"ollama"`` for keyless local servers).
+    """
+    if base_url and not api_key and not _is_official_openai_base_url(base_url):
+        raise ValueError(
+            f"Refusing to use non-OpenAI base_url '{base_url}' without an explicit "
+            "api_key: the OpenAI SDK would otherwise send your OPENAI_API_KEY to "
+            "that endpoint. Pass the endpoint's own key explicitly (or a dummy "
+            "value for a keyless local server)."
+        )
+
+
 class OpenAIProvider(ModelProvider):
     """Adapter for OpenAI and OpenAI-compatible endpoints (OpenRouter, DeepSeek, vLLM, etc.)."""
 
@@ -39,6 +66,9 @@ class OpenAIProvider(ModelProvider):
         model_by_effort: Mapping[Effort, str] | None = None,
         client: Any | None = None,
     ) -> None:
+        # Fail at construction, before any request can leak OPENAI_API_KEY.
+        if client is None:
+            _require_explicit_key_for_third_party(base_url, api_key)
         self._api_key = api_key
         self._base_url = base_url
         self._default_model = model
@@ -50,6 +80,10 @@ class OpenAIProvider(ModelProvider):
     def _get_client(self) -> Any:
         if self._client is not None:
             return self._client
+        # The SDK also honors OPENAI_BASE_URL from the environment; apply the
+        # same guard to that effective endpoint before constructing it.
+        effective_base_url = self._base_url or os.environ.get("OPENAI_BASE_URL")
+        _require_explicit_key_for_third_party(effective_base_url, self._api_key)
         try:
             from openai import OpenAI
         except ImportError as exc:
