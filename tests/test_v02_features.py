@@ -126,8 +126,8 @@ def test_standalone_zero_python_yaml_and_cli_run() -> None:
 def test_provider_presets_routing() -> None:
     ds = make_deepseek_provider(api_key="test-key")
     assert ds.name == "deepseek"
-    assert ds.resolve_model(Effort.LOW) == "deepseek-chat"
-    assert ds.resolve_model(Effort.HIGH) == "deepseek-reasoner"
+    assert ds.resolve_model(Effort.LOW) == "deepseek-flash"
+    assert ds.resolve_model(Effort.HIGH) == "deepseek-v4-pro"
 
     ol = make_ollama_provider()
     assert ol.name == "ollama"
@@ -136,8 +136,8 @@ def test_provider_presets_routing() -> None:
 
     or_prov = make_openrouter_provider(api_key="test-key")
     assert or_prov.name == "openrouter"
-    assert or_prov.resolve_model(Effort.LOW) == "openai/gpt-5-mini"
-    assert or_prov.resolve_model(Effort.HIGH) == "openai/gpt-5"
+    assert or_prov.resolve_model(Effort.LOW) == "openai/gpt-6.1-terra"
+    assert or_prov.resolve_model(Effort.HIGH) == "openai/gpt-6.2-sol"
 
 
 def test_mcp_stdio_server_tools_and_protocol() -> None:

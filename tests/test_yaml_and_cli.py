@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from thinkshift import load_pipeline_yaml
 from thinkshift.cli import main as cli_main
 from thinkshift.demos import (
@@ -63,7 +65,7 @@ def test_cli_list_demo_and_bench_exports(tmp_path: Path) -> None:
     assert "| **thinkshift** | PASS |" in md_text
 
 
-def test_cli_run_builtin_example(tmp_path: Path, monkeypatch) -> None:
+def test_cli_run_builtin_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Built-in example must work from any cwd (uvx users have no examples/ dir).
     monkeypatch.chdir(tmp_path)
     json_out = tmp_path / "example-trace.json"

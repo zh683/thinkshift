@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 from pydantic import BaseModel
 
 from thinkshift.contracts import UsageStats
-from thinkshift.effort import GEMINI_THINKING_LEVEL, Effort
+from thinkshift.effort import Effort, gemini_thinking_level
 from thinkshift.providers.base import ModelProvider, ProviderRequest, ProviderResponse
 from thinkshift.telemetry import estimate_cost_usd
 
@@ -27,9 +27,11 @@ DEFAULT_GEMINI_MODELS: dict[Effort, str] = {
 class GeminiProvider(ModelProvider):
     """Adapter for Google Gemini via `google-genai >= 3.8.0` Interactions API.
 
-    Maps ThinkShift `Effort` tiers directly onto `generation_config.thinking_level`
-    (`minimal`, `low`, `medium`, `high`, `xhigh`) with `store=False` for strict
-    stateless isolation on lead-reviewer gates.
+    Maps ThinkShift `Effort` tiers onto `generation_config.thinking_level`
+    (`minimal`, `low`, `medium`, `high`, `xhigh`), clamped to the levels
+    the target model supports (MAX stays on frontier `gemini-4-carbon`,
+    which caps at `high` and rejects `xhigh`), with `store=False` for
+    strict stateless isolation on lead-reviewer gates.
     """
 
     name = "gemini"
@@ -76,7 +78,7 @@ class GeminiProvider(ModelProvider):
     ) -> ProviderResponse[T]:
         client = self._get_client()
         model_id = self.resolve_model(request.effort, request.model)
-        thinking_level = GEMINI_THINKING_LEVEL[request.effort]
+        thinking_level = gemini_thinking_level(model_id, request.effort)
 
         start = time.perf_counter()
         interaction = client.interactions.create(

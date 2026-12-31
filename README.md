@@ -57,7 +57,7 @@ Run with live cloud or local models:
 # Google Gemini (Interactions API thinking_level)
 GEMINI_API_KEY=... uvx --from "thinkshift[gemini] @ git+https://github.com/zh683/thinkshift.git" thinkshift demo storyboard --provider gemini --async
 
-# DeepSeek (LOW/MED -> deepseek-chat, HIGH/MAX -> deepseek-reasoner)
+# DeepSeek (NONE/LOW/MED -> deepseek-flash, HIGH/MAX -> deepseek-v4-pro)
 DEEPSEEK_API_KEY=... uvx --from "thinkshift[openai] @ git+https://github.com/zh683/thinkshift.git" thinkshift demo storyboard --provider deepseek --async
 
 # Local Ollama (zero API cost: qwen3:8b -> deepseek-r1:14b)
@@ -70,7 +70,7 @@ Or install into your Python project:
 pip install "thinkshift @ git+https://github.com/zh683/thinkshift.git"             # core runtime + CLI + MCP server + mock
 pip install "thinkshift[gemini] @ git+https://github.com/zh683/thinkshift.git"     # Google Gemini (google-genai)
 pip install "thinkshift[openai] @ git+https://github.com/zh683/thinkshift.git"     # OpenAI / DeepSeek / Ollama / OpenRouter
-pip install "thinkshift[anthropic] @ git+https://github.com/zh683/thinkshift.git"  # Anthropic Claude extended thinking
+pip install "thinkshift[anthropic] @ git+https://github.com/zh683/thinkshift.git"  # Anthropic Claude adaptive thinking + effort
 ```
 
 ---
@@ -236,13 +236,15 @@ Add to your MCP config (e.g. Claude Code / Cursor):
 
 ## Cross-Provider Effort Mapping
 
-| ThinkShift `Effort` | Gemini (`thinking_level`) | Antigravity Agent (`agent_config.model`) | Codex CLI (`model_reasoning_effort`) | OpenAI (`reasoning_effort`) | Anthropic (`budget_tokens`) | DeepSeek / Ollama |
+| ThinkShift `Effort` | Gemini model (`thinking_level`) | Antigravity Agent (`agent_config.model`) | Codex CLI model (`model_reasoning_effort`) | OpenAI model (`reasoning_effort`) | Anthropic model (`thinking` / `output_config.effort`) | DeepSeek model (thinking / `reasoning_effort`) / Ollama |
 | --- | --- | --- | --- | --- | --- | --- |
-| `none` | `minimal` | `gemini-3.5-flash-lite` | `minimal` | off | `0` (off) | `deepseek-chat` / `qwen3:8b` |
-| `low` | `low` | `gemini-3.5-flash-lite` | `low` | `low` | `1,024` | `deepseek-chat` / `qwen3:8b` |
-| `medium` | `medium` | `gemini-4-hydrogen` | `medium` | `medium` | `4,096` | `deepseek-chat` / `qwen3:8b` |
-| `high` | `high` | `gemini-4-neon` | `high` | `high` | `12,000` | `deepseek-reasoner` / `deepseek-r1:14b` |
-| `max` | `xhigh` | `gemini-4-carbon` | `xhigh` | `high` | `24,000` | `deepseek-reasoner` / `deepseek-r1:14b` |
+| `none` | `gemini-3.5-flash-lite` (`minimal`) | `gemini-3.5-flash-lite` | `gpt-6.1-terra` (`none`) | `gpt-6.1-terra` (`none`) | `claude-haiku-5-5` (`disabled` / `low`) | `deepseek-flash` (`disabled`) / `qwen3:8b` |
+| `low` | `gemini-helium` (`low`) | `gemini-3.5-flash-lite` | `gpt-6.1-terra` (`low`) | `gpt-6.1-terra` (`low`) | `claude-haiku-5-5` (`adaptive` / `low`) | `deepseek-flash` (`low`) / `qwen3:8b` |
+| `medium` | `gemini-helium` (`medium`) | `gemini-4-hydrogen` | `gpt-6.1-terra` (`medium`) | `gpt-6.1-terra` (`medium`) | `claude-sonnet-5-6` (`adaptive` / `medium`) | `deepseek-flash` (`high`) / `qwen3:8b` |
+| `high` | `gemini-4-neon` (`high`) | `gemini-4-neon` | `gpt-6.2-sol` (`high`) | `gpt-6.2-sol` (`high`) | `claude-sonnet-5-6` (`adaptive` / `high`) | `deepseek-v4-pro` (`high`) / `deepseek-r1:14b` |
+| `max` | `gemini-4-carbon` (`high`, capped) | `gemini-4-carbon` | `gpt-6.2-sol` (`xhigh`) | `gpt-6.2-sol` (`xhigh`) | `claude-opus-5-6` (`adaptive` / `max`) | `deepseek-v4-pro` (`max`) / `deepseek-r1:14b` |
+
+Notes: `gemini-4-carbon` supports only `low`/`medium`/`high`, so MAX clamps `xhigh` to `high` instead of failing with HTTP 400 (levels are clamped per model, including user overrides). `gpt-6.2-sol` rejects `reasoning_effort=none`, so `none`/`low`/`medium` run on `gpt-6.1-terra`, which accepts `none` explicitly (omitting the parameter would default to `medium`). DeepSeek thinking mode has only `low`/`high`/`max`, so `medium` sends `high` on `deepseek-flash` and `high` escalates the model to `deepseek-v4-pro`.
 
 All providers accept either a single model override (`--model ...`) or a per-effort routing map (`model_by_effort={...}`).
 

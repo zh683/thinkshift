@@ -11,12 +11,14 @@ from typing import Any, TextIO
 
 from thinkshift.contracts import ChecklistRule, ReviewVerdict
 from thinkshift.effort import (
-    ANTHROPIC_THINKING_BUDGET,
-    GEMINI_THINKING_LEVEL,
+    ANTHROPIC_EFFORT,
+    ANTHROPIC_THINKING_TYPE,
     OPENAI_REASONING_EFFORT,
     Effort,
+    gemini_thinking_level,
 )
 from thinkshift.providers.base import ModelProvider, ProviderRequest
+from thinkshift.providers.gemini import DEFAULT_GEMINI_MODELS
 from thinkshift.yaml_loader import MAX_YAML_BYTES, load_pipeline_yaml
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -241,9 +243,13 @@ def _call_tool(name: str, args: Mapping[str, Any], provider: ModelProvider) -> d
             "tiers": [
                 {
                     "effort": tier.value,
-                    "gemini_thinking_level": GEMINI_THINKING_LEVEL[tier],
-                    "openai_reasoning_effort": OPENAI_REASONING_EFFORT[tier] or "off",
-                    "anthropic_budget_tokens": ANTHROPIC_THINKING_BUDGET[tier],
+                    "gemini_model": DEFAULT_GEMINI_MODELS[tier],
+                    "gemini_thinking_level": gemini_thinking_level(
+                        DEFAULT_GEMINI_MODELS[tier], tier
+                    ),
+                    "openai_reasoning_effort": OPENAI_REASONING_EFFORT[tier],
+                    "anthropic_thinking_type": ANTHROPIC_THINKING_TYPE[tier],
+                    "anthropic_effort": ANTHROPIC_EFFORT[tier],
                 }
                 for tier in Effort
             ]

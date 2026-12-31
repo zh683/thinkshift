@@ -57,7 +57,7 @@ uvx --from git+https://github.com/zh683/thinkshift thinkshift bench storyboard
 # Google Gemini（Interactions API thinking_level）
 GEMINI_API_KEY=... uvx --from "thinkshift[gemini] @ git+https://github.com/zh683/thinkshift.git" thinkshift demo storyboard --provider gemini --async
 
-# DeepSeek（LOW/MED -> deepseek-chat，HIGH/MAX -> deepseek-reasoner）
+# DeepSeek（NONE/LOW/MED -> deepseek-flash，HIGH/MAX -> deepseek-v4-pro）
 DEEPSEEK_API_KEY=... uvx --from "thinkshift[openai] @ git+https://github.com/zh683/thinkshift.git" thinkshift demo storyboard --provider deepseek --async
 
 # 本地 Ollama（零 API 成本：qwen3:8b -> deepseek-r1:14b）
@@ -70,7 +70,7 @@ uvx --from "thinkshift[openai] @ git+https://github.com/zh683/thinkshift.git" th
 pip install "thinkshift @ git+https://github.com/zh683/thinkshift.git"             # 核心运行时 + CLI + MCP 服务器 + mock
 pip install "thinkshift[gemini] @ git+https://github.com/zh683/thinkshift.git"     # Google Gemini（google-genai）
 pip install "thinkshift[openai] @ git+https://github.com/zh683/thinkshift.git"     # OpenAI / DeepSeek / Ollama / OpenRouter
-pip install "thinkshift[anthropic] @ git+https://github.com/zh683/thinkshift.git"  # Anthropic Claude 扩展思考
+pip install "thinkshift[anthropic] @ git+https://github.com/zh683/thinkshift.git"  # Anthropic Claude adaptive thinking + effort
 ```
 
 ---
@@ -236,13 +236,15 @@ MCP 服务器默认使用真实 provider（`--provider gemini`），评审门不
 
 ## 跨 Provider 强度映射
 
-| ThinkShift `Effort` | Gemini（`thinking_level`） | Antigravity Agent（`agent_config.model`） | Codex CLI（`model_reasoning_effort`） | OpenAI（`reasoning_effort`） | Anthropic（`budget_tokens`） | DeepSeek / Ollama |
+| ThinkShift `Effort` | Gemini 模型（`thinking_level`） | Antigravity Agent（`agent_config.model`） | Codex CLI 模型（`model_reasoning_effort`） | OpenAI 模型（`reasoning_effort`） | Anthropic 模型（`thinking` / `output_config.effort`） | DeepSeek 模型（thinking / `reasoning_effort`）/ Ollama |
 | --- | --- | --- | --- | --- | --- | --- |
-| `none` | `minimal` | `gemini-3.5-flash-lite` | `minimal` | off | `0`（off） | `deepseek-chat` / `qwen3:8b` |
-| `low` | `low` | `gemini-3.5-flash-lite` | `low` | `low` | `1,024` | `deepseek-chat` / `qwen3:8b` |
-| `medium` | `medium` | `gemini-4-hydrogen` | `medium` | `medium` | `4,096` | `deepseek-chat` / `qwen3:8b` |
-| `high` | `high` | `gemini-4-neon` | `high` | `high` | `12,000` | `deepseek-reasoner` / `deepseek-r1:14b` |
-| `max` | `xhigh` | `gemini-4-carbon` | `xhigh` | `high` | `24,000` | `deepseek-reasoner` / `deepseek-r1:14b` |
+| `none` | `gemini-3.5-flash-lite`（`minimal`） | `gemini-3.5-flash-lite` | `gpt-6.1-terra`（`none`） | `gpt-6.1-terra`（`none`） | `claude-haiku-5-5`（`disabled` / `low`） | `deepseek-flash`（`disabled`）/ `qwen3:8b` |
+| `low` | `gemini-helium`（`low`） | `gemini-3.5-flash-lite` | `gpt-6.1-terra`（`low`） | `gpt-6.1-terra`（`low`） | `claude-haiku-5-5`（`adaptive` / `low`） | `deepseek-flash`（`low`）/ `qwen3:8b` |
+| `medium` | `gemini-helium`（`medium`） | `gemini-4-hydrogen` | `gpt-6.1-terra`（`medium`） | `gpt-6.1-terra`（`medium`） | `claude-sonnet-5-6`（`adaptive` / `medium`） | `deepseek-flash`（`high`）/ `qwen3:8b` |
+| `high` | `gemini-4-neon`（`high`） | `gemini-4-neon` | `gpt-6.2-sol`（`high`） | `gpt-6.2-sol`（`high`） | `claude-sonnet-5-6`（`adaptive` / `high`） | `deepseek-v4-pro`（`high`）/ `deepseek-r1:14b` |
+| `max` | `gemini-4-carbon`（`high`，已钳制） | `gemini-4-carbon` | `gpt-6.2-sol`（`xhigh`） | `gpt-6.2-sol`（`xhigh`） | `claude-opus-5-6`（`adaptive` / `max`） | `deepseek-v4-pro`（`max`）/ `deepseek-r1:14b` |
+
+注：`gemini-4-carbon` 只支持 `low`/`medium`/`high`，MAX 把 `xhigh` 钳制为 `high`，避免 HTTP 400（按模型钳制，用户 override 同样生效）。`gpt-6.2-sol` 拒绝 `reasoning_effort=none`，所以 `none`/`low`/`medium` 用接受显式 `none` 的 `gpt-6.1-terra`（省略该参数会默认 `medium`）。DeepSeek thinking 只有 `low`/`high`/`max` 三档，`medium` 在 `deepseek-flash` 上发 `high`，`high` 升级模型到 `deepseek-v4-pro`。
 
 所有 provider 都接受单个模型覆盖（`--model ...`）或按强度路由映射（`model_by_effort={...}`）。
 

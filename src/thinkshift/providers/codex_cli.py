@@ -22,8 +22,10 @@ T = TypeVar("T", bound=BaseModel)
 
 SubprocessRunner = Callable[[Sequence[str], str, Path | None], subprocess.CompletedProcess[str]]
 
+# Mirrors the OpenAI API mapping: "minimal" is rejected by both default
+# models, gpt-6.1-terra accepts "none", gpt-6.2-sol supports "xhigh".
 CODEX_REASONING_EFFORT: dict[Effort, str] = {
-    Effort.NONE: "minimal",
+    Effort.NONE: "none",
     Effort.LOW: "low",
     Effort.MEDIUM: "medium",
     Effort.HIGH: "high",
@@ -31,11 +33,11 @@ CODEX_REASONING_EFFORT: dict[Effort, str] = {
 }
 
 DEFAULT_CODEX_MODELS: dict[Effort, str] = {
-    Effort.NONE: "gpt-5-mini",
-    Effort.LOW: "gpt-5-mini",
-    Effort.MEDIUM: "gpt-5",
-    Effort.HIGH: "gpt-5",
-    Effort.MAX: "gpt-5",
+    Effort.NONE: "gpt-6.1-terra",
+    Effort.LOW: "gpt-6.1-terra",
+    Effort.MEDIUM: "gpt-6.1-terra",
+    Effort.HIGH: "gpt-6.2-sol",
+    Effort.MAX: "gpt-6.2-sol",
 }
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)

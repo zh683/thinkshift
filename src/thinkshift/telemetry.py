@@ -18,24 +18,24 @@ from thinkshift.effort import Effort
 
 # Transparent reference pricing ($ per 1M tokens: input, output_or_thought)
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
-    # Gemini & Antigravity current family
-    "gemini-3.5-flash-lite": (0.10, 0.40),
-    "gemini-helium": (0.30, 1.80),
-    "gemini-4-hydrogen": (0.40, 2.00),
-    "gemini-4-neon": (1.25, 7.50),
-    "gemini-4-carbon": (2.50, 12.00),
-    # OpenAI reasoning family
-    "gpt-5-mini": (0.25, 2.00),
-    "gpt-5": (1.25, 10.00),
-    "o3-mini": (1.10, 4.40),
-    "o3": (2.00, 8.00),
-    # Anthropic Claude family
-    "claude-haiku-4-5": (0.80, 4.00),
-    "claude-sonnet-4-5": (3.00, 15.00),
-    "claude-opus-4-5": (15.00, 75.00),
-    # DeepSeek & local Ollama presets
-    "deepseek-chat": (0.27, 1.10),
-    "deepseek-reasoner": (0.55, 2.19),
+    # Gemini & Antigravity current family (standard rates, 2026-12)
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-helium": (1.50, 7.50),
+    "gemini-4-hydrogen": (1.50, 7.50),
+    "gemini-4-neon": (3.00, 15.00),
+    "gemini-4-carbon": (4.00, 20.00),
+    # OpenAI current family (short-context standard rates)
+    "gpt-6.1-terra": (1.00, 5.00),
+    "gpt-6.2-sol": (2.00, 10.00),
+    "openai/gpt-6.1-terra": (1.00, 5.00),
+    "openai/gpt-6.2-sol": (2.00, 10.00),
+    # Anthropic Claude current family (Haiku 5.5: prompts <=100k tokens)
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-6": (2.00, 10.00),
+    "claude-opus-5-6": (4.00, 20.00),
+    # DeepSeek (peak rates; off-peak is half) & local Ollama presets
+    "deepseek-flash": (0.30, 1.20),
+    "deepseek-v4-pro": (1.32, 3.96),
     "qwen3:8b": (0.0, 0.0),
     "deepseek-r1:14b": (0.0, 0.0),
     # Built-in deterministic mock provider

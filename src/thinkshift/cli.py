@@ -16,10 +16,11 @@ from rich.table import Table
 
 from thinkshift.demos import DEMO_PRESETS
 from thinkshift.effort import (
-    ANTHROPIC_THINKING_BUDGET,
-    GEMINI_THINKING_LEVEL,
+    ANTHROPIC_EFFORT,
+    ANTHROPIC_THINKING_TYPE,
     OPENAI_REASONING_EFFORT,
     Effort,
+    gemini_thinking_level,
 )
 from thinkshift.mcp_server import serve_stdio
 from thinkshift.providers import (
@@ -36,6 +37,7 @@ from thinkshift.providers import (
 )
 from thinkshift.providers.antigravity import DEFAULT_ANTIGRAVITY_MODELS
 from thinkshift.providers.codex_cli import CODEX_REASONING_EFFORT
+from thinkshift.providers.gemini import DEFAULT_GEMINI_MODELS
 from thinkshift.telemetry import (
     export_benchmark_markdown,
     export_run_html,
@@ -105,15 +107,14 @@ def _cmd_list(console: Console) -> int:
     tier_table.add_column("OpenAI")
     tier_table.add_column("Anthropic")
     for tier in Effort:
-        oa = OPENAI_REASONING_EFFORT[tier] or "off"
-        an = f"{ANTHROPIC_THINKING_BUDGET[tier]:,}" if ANTHROPIC_THINKING_BUDGET[tier] else "off"
+        gemini_model = DEFAULT_GEMINI_MODELS[tier]
         tier_table.add_row(
             tier.value,
-            GEMINI_THINKING_LEVEL[tier],
+            f"{gemini_model} ({gemini_thinking_level(gemini_model, tier)})",
             DEFAULT_ANTIGRAVITY_MODELS[tier],
             CODEX_REASONING_EFFORT[tier],
-            oa,
-            an,
+            OPENAI_REASONING_EFFORT[tier],
+            f"{ANTHROPIC_THINKING_TYPE[tier]}/{ANTHROPIC_EFFORT[tier]}",
         )
     console.print(tier_table)
     return 0
