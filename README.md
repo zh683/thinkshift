@@ -374,6 +374,8 @@ All providers accept either a single model override (`--model ...`) or a per-eff
 
 ```bash
 thinkshift list                                                       # Show demos & cross-provider effort mappings
+thinkshift list --json                                                # JSON demos and effort mappings
+thinkshift install --list --json                                      # JSON host discovery (no installation)
 thinkshift demo release-notes --async                                 # Show scripted review and edits
 thinkshift run --example release-notes --task "..." --async           # Run the built-in YAML example (no clone needed)
 thinkshift run pipeline.yaml --task "..." --async --html-out out.html # Run your own standalone YAML & export HTML report

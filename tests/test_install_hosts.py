@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -97,3 +98,49 @@ def test_setup_supports_expanded_hosts(
     assert main(["setup", agent, "--install"]) == 0
     dest = HOST_BY_KEY[agent].destination(tmp_path)
     assert (dest / "SKILL.md").is_file()
+
+
+def test_install_list_json_is_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home ü [brackets]"
+    home.mkdir()
+    (home / ".codex").mkdir()
+    (home / ".gemini" / "antigravity").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    before = sorted(home.rglob("*"))
+
+    assert main(["install", "--list", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "\x1b" not in captured.out
+    hosts = json.loads(captured.out)
+    detected = {"codex", "antigravity", "gemini-cli"}
+    assert hosts == [
+        {
+            "key": spec.key,
+            "display_name": spec.display_name,
+            "detected": spec.key in detected,
+            "destination": str(home.joinpath(*spec.skill_relpath)),
+            "kind": spec.kind,
+            "invoke_hint": spec.invoke_hint,
+        }
+        for spec in HOST_SPECS
+    ]
+    assert sorted(home.rglob("*")) == before
+
+    assert main(["install", "--list"]) == 0
+    legacy = capsys.readouterr()
+    assert "Supported Host Agents" in legacy.out
+    assert legacy.err == ""
+
+
+def test_install_json_requires_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        main(["install", "--host", "codex", "--json"])
+    assert exc.value.code == 2
+    assert "install --json requires --list" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())

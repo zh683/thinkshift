@@ -98,7 +98,28 @@ def _make_provider(
     )
 
 
-def _cmd_list(console: Console) -> int:
+def _effort_mapping(tier: Effort) -> dict[str, str]:
+    gemini_model = DEFAULT_GEMINI_MODELS[tier]
+    return {
+        "gemini": f"{gemini_model} ({gemini_thinking_level(gemini_model, tier)})",
+        "antigravity": DEFAULT_ANTIGRAVITY_MODELS[tier],
+        "codex": CODEX_REASONING_EFFORT[tier],
+        "openai": OPENAI_REASONING_EFFORT[tier],
+        "anthropic": f"{ANTHROPIC_THINKING_TYPE[tier]}/{ANTHROPIC_EFFORT[tier]}",
+    }
+
+
+def _cmd_list(console: Console, *, as_json: bool = False) -> int:
+    if as_json:
+        print(json.dumps({
+            "demos": [
+                {"key": preset.key, "title": preset.title, "description": preset.description}
+                for preset in DEMO_PRESETS.values()
+            ],
+            "effort_tiers": {tier.value: _effort_mapping(tier) for tier in Effort},
+        }, indent=2))
+        return 0
+
     demo_table = Table(title="Built-in Demos", box=box.ROUNDED, header_style="bold")
     demo_table.add_column("Preset", style="bold cyan")
     demo_table.add_column("Title", style="bold")
@@ -115,15 +136,7 @@ def _cmd_list(console: Console) -> int:
     tier_table.add_column("OpenAI")
     tier_table.add_column("Anthropic")
     for tier in Effort:
-        gemini_model = DEFAULT_GEMINI_MODELS[tier]
-        tier_table.add_row(
-            tier.value,
-            f"{gemini_model} ({gemini_thinking_level(gemini_model, tier)})",
-            DEFAULT_ANTIGRAVITY_MODELS[tier],
-            CODEX_REASONING_EFFORT[tier],
-            OPENAI_REASONING_EFFORT[tier],
-            f"{ANTHROPIC_THINKING_TYPE[tier]}/{ANTHROPIC_EFFORT[tier]}",
-        )
+        tier_table.add_row(tier.value, *_effort_mapping(tier).values())
     console.print(tier_table)
     return 0
 
@@ -566,6 +579,19 @@ def _cmd_install(args: argparse.Namespace, console: Console) -> int:
     """Zero-arg auto-detecting installer across all 12 supported coding agent hosts."""
     home = Path.home()
     if args.list_hosts:
+        if args.json:
+            print(json.dumps([
+                {
+                    "key": spec.key,
+                    "display_name": spec.display_name,
+                    "detected": spec.is_detected(home),
+                    "destination": str(spec.destination(home)),
+                    "kind": spec.kind,
+                    "invoke_hint": spec.invoke_hint,
+                }
+                for spec in HOST_SPECS
+            ], indent=2))
+            return 0
         table = Table(
             title=f"Supported Host Agents ({len(HOST_SPECS)})",
             box=box.ROUNDED,
@@ -679,7 +705,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    subparsers.add_parser("list", help="List built-in showcase demos and provider effort mappings.")
+    list_p = subparsers.add_parser(
+        "list", help="List built-in showcase demos and provider effort mappings."
+    )
+    list_p.add_argument("--json", action="store_true", help="Print the listing as JSON.")
 
     demo_p = subparsers.add_parser(
         "demo",
@@ -802,6 +831,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="List all supported coding agents and whether they are detected on this machine.",
     )
     install_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the host listing as JSON (requires --list).",
+    )
+    install_p.add_argument(
         "--target-dir",
         default=None,
         help="Custom destination directory (requires a single --host).",
@@ -858,6 +892,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "install" and args.json and not args.list_hosts:
+        parser.error("install --json requires --list")
+
     if args.command == "mcp":
         return _cmd_mcp(args)
 
@@ -865,7 +902,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command in {"demo", "run", "bench"} and args.provider == "mock":
         console.print("[yellow]Mock demo · scripted output and simulated usage.[/yellow]")
     if args.command == "list":
-        return _cmd_list(console)
+        return _cmd_list(console, as_json=args.json)
     if args.command == "demo":
         return _cmd_demo(args, console)
     if args.command == "run":

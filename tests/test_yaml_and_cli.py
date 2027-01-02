@@ -13,6 +13,7 @@ from thinkshift.demos import (
     API_SPEC_SCHEMAS,
     DEFAULT_API_SPEC_TASK,
     DEFAULT_STORYBOARD_TASK,
+    DEMO_PRESETS,
     STORYBOARD_SCHEMAS,
 )
 from thinkshift.providers import MockProvider
@@ -86,3 +87,42 @@ def test_cli_run_builtin_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     )
     trace = json.loads(json_out.read_text(encoding="utf-8"))
     assert trace["status"] == "approved"
+
+
+def test_cli_list_json(capsys: pytest.CaptureFixture[str]) -> None:
+    from thinkshift.effort import (
+        ANTHROPIC_EFFORT,
+        ANTHROPIC_THINKING_TYPE,
+        OPENAI_REASONING_EFFORT,
+        Effort,
+        gemini_thinking_level,
+    )
+    from thinkshift.providers.antigravity import DEFAULT_ANTIGRAVITY_MODELS
+    from thinkshift.providers.codex_cli import CODEX_REASONING_EFFORT
+    from thinkshift.providers.gemini import DEFAULT_GEMINI_MODELS
+
+    assert cli_main(["list", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "\x1b" not in captured.out
+    report = json.loads(captured.out)
+    assert report["demos"] == [
+        {"key": p.key, "title": p.title, "description": p.description}
+        for p in DEMO_PRESETS.values()
+    ]
+    assert set(report) == {"demos", "effort_tiers"}
+    assert report["effort_tiers"] == {
+        tier.value: {
+            "gemini": f"{DEFAULT_GEMINI_MODELS[tier]} ({gemini_thinking_level(DEFAULT_GEMINI_MODELS[tier], tier)})",
+            "antigravity": DEFAULT_ANTIGRAVITY_MODELS[tier],
+            "codex": CODEX_REASONING_EFFORT[tier],
+            "openai": OPENAI_REASONING_EFFORT[tier],
+            "anthropic": f"{ANTHROPIC_THINKING_TYPE[tier]}/{ANTHROPIC_EFFORT[tier]}",
+        }
+        for tier in Effort
+    }
+    assert cli_main(["list"]) == 0
+    legacy = capsys.readouterr()
+    assert "Built-in Demos" in legacy.out
+    assert "Unified Thinking Effort Mapping" in legacy.out
+    assert legacy.err == ""

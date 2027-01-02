@@ -373,6 +373,8 @@ MCP 服务器默认使用真实 provider（`--provider gemini`），评审门不
 
 ```bash
 thinkshift list                                                       # 查看演示与跨 provider 强度映射
+thinkshift list --json                                                # JSON 格式的演示与强度映射
+thinkshift install --list --json                                      # JSON 格式的宿主检测（不安装）
 thinkshift demo release-notes --async                                 # 查看模拟审查和局部修订
 thinkshift run --example release-notes --task "..." --async              # 运行内置 YAML 示例（无需克隆）
 thinkshift run pipeline.yaml --task "..." --async --html-out out.html # 运行自己的独立 YAML 并导出 HTML 报告
