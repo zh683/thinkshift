@@ -372,6 +372,24 @@ All providers accept either a single model override (`--model ...`) or a per-eff
 
 ## CLI Reference & Sample Benchmark
 
+### Compare saved traces offline
+
+Use two JSON traces produced with `--json-out` to compare changes in a pipeline:
+
+```sh
+thinkshift run --example code-review --task "Fictional input" --json-out before.json
+thinkshift run --example code-review --task "Fictional input" --json-out after.json
+thinkshift diff before.json after.json --md-out comparison.md
+```
+
+Omit `--md-out` to print a compact Markdown table. Rows align by stage ID, with
+summed per-stage cost estimates, latency, thought tokens, last reviewer score
+and blocker count, and unique patched-item counts. Missing stages and verdicts
+are not treated as zero. Simulated or uncertain evidence is labelled; step
+latency sum is not wall-clock runtime. Prompt text, artifacts and review details
+are deliberately excluded. This is an offline comparison, not a benchmark or a
+live replay of either model.
+
 ```bash
 thinkshift list                                                       # Show demos & cross-provider effort mappings
 thinkshift list --json                                                # JSON demos and effort mappings

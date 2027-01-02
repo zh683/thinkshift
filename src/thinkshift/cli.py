@@ -1,4 +1,4 @@
-"""Command-line interface for ThinkShift (`install`, `setup`, `demo`, `run`, `bench`, `mcp`, `list`)."""
+"""Command-line interface for ThinkShift (`install`, `setup`, `demo`, `run`, `bench`, `diff`, `mcp`, `list`)."""
 
 from __future__ import annotations
 
@@ -53,6 +53,7 @@ from thinkshift.telemetry import (
     render_patch_diff,
     render_run_waterfall,
 )
+from thinkshift.trace_diff import diff_markdown, read_trace
 from thinkshift.yaml_loader import load_pipeline_yaml
 
 PROVIDER_CHOICES = [
@@ -789,6 +790,13 @@ def build_parser() -> argparse.ArgumentParser:
     _add_provider_flags(bench_p, default_provider="mock")
     bench_p.add_argument("--md-out", default=None, help="Optional path to export Markdown benchmark table.")
 
+    diff_p = subparsers.add_parser(
+        "diff", help="Compare two saved JSON traces offline as compact Markdown."
+    )
+    diff_p.add_argument("before", type=Path, help="Earlier JSON trace.")
+    diff_p.add_argument("after", type=Path, help="Later JSON trace.")
+    diff_p.add_argument("--md-out", type=Path, default=None, help="Optional Markdown output path.")
+
     mcp_p = subparsers.add_parser(
         "mcp",
         help=(
@@ -902,6 +910,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     console = Console()
     if args.command in {"demo", "run", "bench"} and args.provider == "mock":
         console.print("[yellow]Mock demo · scripted output and simulated usage.[/yellow]")
+    if args.command == "diff":
+        try:
+            report = diff_markdown(read_trace(args.before), read_trace(args.after))
+            if args.md_out is not None:
+                if args.md_out.resolve() in {args.before.resolve(), args.after.resolve()}:
+                    raise ValueError("Markdown output must not overwrite an input trace")
+                args.md_out.write_text(report, encoding="utf-8")
+            else:
+                sys.stdout.write(report)
+            return 0
+        except (OSError, UnicodeError, ValueError) as exc:
+            print(f"Trace comparison failed: {exc}", file=sys.stderr)
+            return 1
     if args.command == "list":
         return _cmd_list(console, as_json=args.json)
     if args.command == "demo":
