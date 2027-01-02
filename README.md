@@ -376,6 +376,9 @@ All providers accept either a single model override (`--model ...`) or a per-eff
 thinkshift list                                                       # Show demos & cross-provider effort mappings
 thinkshift list --json                                                # JSON demos and effort mappings
 thinkshift install --list --json                                      # JSON host discovery (no installation)
+thinkshift install --uninstall --dry-run                              # Preview managed skill removal
+thinkshift install --uninstall --host claude                         # Remove only the selected skill
+thinkshift install --uninstall --host codex --target-dir .agents/skills/thinkshift # Explicit workspace removal
 thinkshift demo release-notes --async                                 # Show scripted review and edits
 thinkshift run --example release-notes --task "..." --async           # Run the built-in YAML example (no clone needed)
 thinkshift run pipeline.yaml --task "..." --async --html-out out.html # Run your own standalone YAML & export HTML report
@@ -383,6 +386,12 @@ thinkshift bench storyboard --md-out bench.md                         # Compare 
 thinkshift mcp --provider gemini                                      # Start stdio MCP review-gate server
 thinkshift setup codex                                                # Print copy-paste MCP + Skill setup snippets
 ```
+
+Uninstall checks all selected managed files before removing them. Modified stock files
+require `--force`; linked paths are refused even with force. Unrecognized user files,
+optional Antigravity MCP configuration, and directories outside the installation are
+left untouched. Workspace installations require an explicit `--target-dir`; the default
+only scans global host destinations.
 
 ### Sample Benchmark Output (`thinkshift bench storyboard`)
 

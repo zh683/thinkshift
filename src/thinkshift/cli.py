@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import hashlib
 import json
+import stat
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -576,6 +578,110 @@ def _cmd_setup(args: argparse.Namespace, console: Console) -> int:
     raise ValueError(f"Unsupported setup target '{target}'.")
 
 
+def _uninstall_files(spec: HostSpec, dest: Path) -> list[Path]:
+    skill_dir = dest / "skills" / "thinkshift" if spec.kind == "antigravity_plugin" else dest
+    files = [skill_dir / "SKILL.md", skill_dir / "scripts" / "dispatch.py"]
+    if spec.includes_openai_yaml:
+        files.append(skill_dir / "agents" / "openai.yaml")
+    if spec.kind == "antigravity_plugin":
+        files.append(dest / "plugin.json")
+    return files
+
+
+def _check_uninstall_path(path: Path) -> None:
+    # Do not follow links, even with --force. A linked ancestor can redirect
+    # deletion outside the selected installation.
+    absolute = path.absolute()
+    if ".." in absolute.parts:
+        raise FileExistsError(f"Refusing ambiguous uninstall path at {path}.")
+    for part in (absolute, *absolute.parents):
+        try:
+            entry = part.lstat()
+        except FileNotFoundError:
+            continue
+        # Windows junctions/reparse points are also outside the trusted tree.
+        if stat.S_ISLNK(entry.st_mode) or (
+            getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise FileExistsError(f"Refusing linked uninstall path at {part}.")
+
+
+def _check_uninstall_file(path: Path, *, force: bool) -> None:
+    _check_uninstall_path(path)
+    if not path.is_file():
+        raise FileExistsError(f"Not a regular managed file: {path}.")
+    if force:
+        return
+    stock = _load_plugin_asset(path.name)
+    try:
+        content = path.read_text(encoding="utf-8")
+    except UnicodeError as exc:
+        raise FileExistsError(f"Local file differs at {path}. Use --force to remove it.") from exc
+    known = hashlib.sha256(content.encode()).hexdigest() in _STOCK_FILES.get(path.name, set())
+    if content != stock and not known:
+        raise FileExistsError(f"Local file differs at {path}. Use --force to remove it.")
+
+
+def _cmd_uninstall(
+    args: argparse.Namespace, console: Console, targets: list[HostSpec], home: Path,
+) -> int:
+    destinations = [
+        (spec, Path(args.target_dir).expanduser() if args.target_dir else spec.destination(home))
+        for spec in targets
+    ]
+
+    plan: list[tuple[Path, list[Path]]] = []
+    try:
+        # Preflight every selected installation before making any changes.
+        for spec, dest in destinations:
+            _check_uninstall_path(dest)
+            if not dest.exists():
+                continue
+            if not dest.is_dir():
+                raise FileExistsError(f"Not an installation directory: {dest}.")
+            files: list[Path] = []
+            for path in _uninstall_files(spec, dest):
+                _check_uninstall_path(path)
+                if not path.exists():
+                    continue
+                _check_uninstall_file(path, force=args.force)
+                files.append(path)
+            if files:
+                plan.append((dest, files))
+
+        for dest, files in plan:
+            for path in files:
+                if args.dry_run:
+                    console.print(f"Would remove {path}", markup=False)
+                else:
+                    _check_uninstall_file(path, force=args.force)
+                    path.unlink()
+                    console.print(f"Removed {path}", markup=False)
+            if not args.dry_run:
+                # Remove only empty directories within this installation. User
+                # additions and optional MCP configuration are never removed.
+                dirs = {
+                    parent for path in files for parent in path.parents if parent.is_relative_to(dest)
+                }
+                for folder in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
+                    if folder == dest and args.target_dir:
+                        continue
+                    _check_uninstall_path(folder)
+                    try:
+                        folder.rmdir()
+                    except OSError as exc:
+                        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+                            raise
+                if dest.exists():
+                    console.print(f"Preserved remaining files or custom directory at {dest}", markup=False)
+    except (OSError, UnicodeError) as exc:
+        console.print(f"Skill removal refused: {exc}", markup=False)
+        return 1
+    if not plan:
+        console.print("No managed ThinkShift skill files found.")
+    return 0
+
+
 def _cmd_install(args: argparse.Namespace, console: Console) -> int:
     """Zero-arg auto-detecting installer across all 12 supported coding agent hosts."""
     home = Path.home()
@@ -627,12 +733,20 @@ def _cmd_install(args: argparse.Namespace, console: Console) -> int:
             if key not in seen:
                 seen.add(key)
                 targets.append(HOST_BY_KEY[key])
+    elif args.uninstall:
+        targets = [
+            spec for spec in HOST_SPECS
+            if spec.destination(home).exists() or spec.destination(home).is_symlink()
+        ]
     else:
         targets = detect_installed_hosts(home)
 
     if args.target_dir and len(targets) != 1:
         console.print("--target-dir requires selecting exactly one host via --host <agent>.")
         return 1
+
+    if args.uninstall:
+        return _cmd_uninstall(args, console, targets, home)
 
     if not targets:
         fallback = Path.cwd() / ".agents" / "skills" / "thinkshift"
@@ -825,6 +939,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Preview detected hosts and destination paths without writing any files.",
     )
     install_p.add_argument(
+        "--uninstall", action="store_true", help="Remove managed ThinkShift skill files.",
+    )
+    install_p.add_argument(
+        "--force", action="store_true", help="With --uninstall, also remove modified managed files.",
+    )
+    install_p.add_argument(
         "--list",
         dest="list_hosts",
         action="store_true",
@@ -893,8 +1013,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "install" and args.json and not args.list_hosts:
-        parser.error("install --json requires --list")
+    if args.command == "install":
+        if args.json and not args.list_hosts:
+            parser.error("install --json requires --list")
+        if args.force and not args.uninstall:
+            parser.error("install --force requires --uninstall")
+        if args.uninstall and args.list_hosts:
+            parser.error("install --uninstall cannot be combined with --list")
 
     if args.command == "mcp":
         return _cmd_mcp(args)

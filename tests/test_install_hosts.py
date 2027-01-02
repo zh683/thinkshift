@@ -144,3 +144,84 @@ def test_install_json_requires_list(
     assert exc.value.code == 2
     assert "install --json requires --list" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
+
+
+def test_uninstall_all_hosts_dry_run_and_parent_preservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert main(["install", "--all"]) == 0
+    capsys.readouterr()
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    parents = {spec.destination(tmp_path).parent for spec in HOST_SPECS}
+    assert main(["install", "--uninstall", "--dry-run"]) == 0
+    report = capsys.readouterr().out
+    assert "Would remove" in report and "plugin.json" in report.replace("\n", "")
+    assert {p: p.read_bytes() for p in before} == before
+    assert main(["install", "--uninstall"]) == 0
+    assert all(not spec.destination(tmp_path).exists() for spec in HOST_SPECS)
+    assert all(parent.is_dir() for parent in parents)
+    assert main(["install", "--uninstall"]) == 0
+
+
+def test_uninstall_preflight_customization_force_and_unmanaged_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert main(["install", "--host", "codex,claude"]) == 0
+    codex = HOST_BY_KEY["codex"].destination(tmp_path)
+    claude = HOST_BY_KEY["claude"].destination(tmp_path)
+    (claude / "SKILL.md").write_text("my modified skill", encoding="utf-8")
+    (claude / "user-notes.txt").write_text("keep me", encoding="utf-8")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    assert main(["install", "--host", "codex,claude", "--uninstall"]) == 1
+    assert "Local file differs" in capsys.readouterr().out
+    assert {p: p.read_bytes() for p in before} == before
+    assert main(["install", "--host", "claude", "--uninstall", "--force"]) == 0
+    assert not (claude / "SKILL.md").exists()
+    assert (claude / "user-notes.txt").read_text() == "keep me"
+    assert (codex / "SKILL.md").is_file()
+
+
+def test_uninstall_refuses_linked_paths_even_with_force(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert main(["install", "--host", "claude"]) == 0
+    dest = HOST_BY_KEY["claude"].destination(tmp_path)
+    external = tmp_path / "outside"
+    external.mkdir()
+    target = external / "dispatch.py"
+    target.write_text("not ours", encoding="utf-8")
+    (dest / "scripts" / "dispatch.py").unlink()
+    (dest / "scripts").rmdir()
+    (dest / "scripts").symlink_to(external, target_is_directory=True)
+    assert main(["install", "--host", "claude", "--uninstall", "--force"]) == 1
+    assert target.read_text() == "not ours"
+    assert (dest / "scripts").is_symlink()
+    assert (dest / "SKILL.md").is_file()
+
+
+def test_uninstall_workspace_fallback_and_antigravity_config_preserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.chdir(workspace)
+    assert main(["install"]) == 0
+    dest = workspace / ".agents" / "skills" / "thinkshift"
+    assert main(["install", "--uninstall"]) == 0
+    assert (dest / "SKILL.md").is_file()  # Never remove a checkout/workspace implicitly.
+    assert main(["install", "--uninstall", "--host", "codex", "--target-dir", str(dest)]) == 0
+    assert dest.is_dir()  # Explicit custom target root remains.
+    assert not (dest / "SKILL.md").exists()
+    assert main(["install", "--host", "antigravity"]) == 0
+    dest = HOST_BY_KEY["antigravity"].destination(home)
+    cfg = dest / "mcp_config.json"
+    cfg.write_text('{"mcpServers":{"other":{}}}', encoding="utf-8")
+    assert main(["install", "--host", "antigravity", "--uninstall"]) == 0
+    assert cfg.read_text() == '{"mcpServers":{"other":{}}}'
+    assert not (dest / "plugin.json").exists()
